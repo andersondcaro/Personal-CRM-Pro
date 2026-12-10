@@ -1,0 +1,10 @@
+{
+  "name": "PT Manager Pro",
+  "description": "A complete management solution for Personal Trainers featuring schedule tracking, automated advance billing calculations, and financial insights.",
+  "requestFramePermissions": [
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

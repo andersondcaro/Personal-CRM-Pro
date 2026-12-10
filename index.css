@@ -1,0 +1,20 @@
+@import "tailwindcss";
+
+/* Mobile-first tweaks */
+body {
+  background-color: #f8fafc;
+  overscroll-behavior-y: none; /* Prevent pull-to-refresh on mobile */
+}
+
+.hide-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.hide-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.safe-area-pb {
+  padding-bottom: env(safe-area-inset-bottom);
+}
