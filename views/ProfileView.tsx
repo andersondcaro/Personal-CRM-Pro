@@ -1,19 +1,36 @@
 import React, { useState } from 'react';
 import { PersonalTrainer } from '../types';
-import { User, Mail, Phone, Award, Save, Image, Search, Upload, Sparkles, Plus, X } from 'lucide-react';
+import { api } from '../utils/apiClient';
+import { User, Mail, Phone, Award, Save, Image, Search, Upload, Sparkles, Plus, X, Shield, LogOut, KeyRound } from 'lucide-react';
 
 interface ProfileViewProps {
   trainer: PersonalTrainer;
   onUpdateTrainer: (t: PersonalTrainer) => Promise<void>;
+  authUsername?: string;
+  onUsernameUpdated?: (username: string) => void;
+  onLogout?: () => void;
 }
 
-const ProfileView: React.FC<ProfileViewProps> = ({ trainer, onUpdateTrainer }) => {
+const ProfileView: React.FC<ProfileViewProps> = ({
+  trainer,
+  onUpdateTrainer,
+  authUsername,
+  onUsernameUpdated,
+  onLogout,
+}) => {
   const [name, setName] = useState(trainer.name);
   const [email, setEmail] = useState(trainer.email);
   const [phone, setPhone] = useState(trainer.phone);
   const [cref, setCref] = useState(trainer.cref || '');
   const [logo, setLogo] = useState(trainer.logo || '');
   const [saving, setSaving] = useState(false);
+
+  // Access / Security state
+  const [loginUsername, setLoginUsername] = useState(authUsername || 'personal');
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [savingAuth, setSavingAuth] = useState(false);
+  const [authFeedback, setAuthFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   // Logo Search & Assistant States
   const [showLogoAssistant, setShowLogoAssistant] = useState(false);
@@ -110,6 +127,27 @@ const ProfileView: React.FC<ProfileViewProps> = ({ trainer, onUpdateTrainer }) =
       alert('Erro ao salvar perfil. Tente novamente.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleChangeCredentials = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthFeedback(null);
+    setSavingAuth(true);
+    try {
+      const res = await api.changePassword({
+        currentPassword,
+        newUsername: loginUsername.trim(),
+        newPassword: newPassword || undefined,
+      });
+      setCurrentPassword('');
+      setNewPassword('');
+      onUsernameUpdated?.(res.username);
+      setAuthFeedback({ type: 'ok', text: 'Usuário/senha atualizados com sucesso!' });
+    } catch (err: any) {
+      setAuthFeedback({ type: 'err', text: err?.message || 'Erro ao atualizar acesso.' });
+    } finally {
+      setSavingAuth(false);
     }
   };
 
@@ -421,6 +459,85 @@ const ProfileView: React.FC<ProfileViewProps> = ({ trainer, onUpdateTrainer }) =
 
       <div className="bg-blue-50 p-4 rounded-xl border border-blue-100 text-sm text-blue-700">
         <p>Essas informações serão utilizadas para personalizar os relatórios e faturas gerados para seus alunos.</p>
+      </div>
+
+      {/* Segurança e Acesso (Login) */}
+      <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100 space-y-4">
+        <div className="flex items-center justify-between">
+          <h3 className="text-lg font-bold text-gray-800 flex items-center gap-2">
+            <Shield className="text-emerald-600" size={20} />
+            Acesso e Segurança (Login)
+          </h3>
+          {onLogout && (
+            <button
+              type="button"
+              onClick={onLogout}
+              className="px-3 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <LogOut size={14} />
+              Sair
+            </button>
+          )}
+        </div>
+
+        {authFeedback && (
+          <div
+            className={`text-xs font-medium px-3 py-2.5 rounded-lg border ${
+              authFeedback.type === 'ok'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                : 'bg-red-50 border-red-200 text-red-700'
+            }`}
+          >
+            {authFeedback.text}
+          </div>
+        )}
+
+        <form onSubmit={handleChangeCredentials} className="space-y-3">
+          <div>
+            <label className="block text-xs font-medium text-gray-500 mb-1">Usuário de Login</label>
+            <input
+              type="text"
+              value={loginUsername}
+              onChange={(e) => setLoginUsername(e.target.value)}
+              className="w-full p-2.5 bg-gray-50 rounded-lg border border-gray-200 text-sm"
+              required
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-gray-500 mb-1">Senha Atual</label>
+            <input
+              type="password"
+              value={currentPassword}
+              onChange={(e) => setCurrentPassword(e.target.value)}
+              placeholder="Digite sua senha atual para confirmar"
+              className="w-full p-2.5 bg-gray-50 rounded-lg border border-gray-200 text-sm"
+              required
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-gray-500 mb-1">
+              Nova Senha (opcional, deixe em branco para manter)
+            </label>
+            <input
+              type="password"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              placeholder="Mínimo 4 caracteres"
+              className="w-full p-2.5 bg-gray-50 rounded-lg border border-gray-200 text-sm"
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={savingAuth}
+            className="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-900 disabled:bg-gray-400 text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+          >
+            <KeyRound size={16} />
+            {savingAuth ? 'Atualizando...' : 'Atualizar Acesso'}
+          </button>
+        </form>
       </div>
     </div>
   );

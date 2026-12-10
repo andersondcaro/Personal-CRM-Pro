@@ -1,0 +1,16 @@
+services:
+  pt-manager-pro:
+    build: .
+    container_name: pt-manager-pro
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      PORT: "3000"
+      HOST: "0.0.0.0"
+      DB_PATH: "/app/data/crm.sqlite"
+      ADMIN_USER: "${ADMIN_USER:-personal}"
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-pt123456}"
+      FORCE_HTTPS: "${FORCE_HTTPS:-false}"
+    volumes:
+      - ./data:/app/data

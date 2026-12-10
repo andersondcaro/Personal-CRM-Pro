@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import Navbar from './components/Navbar';
+import LoginScreen from './components/LoginScreen';
 import ScheduleView from './views/ScheduleView';
 import BillingView from './views/BillingView';
 import FinanceView from './views/FinanceView';
@@ -12,115 +13,91 @@ import {
   Expense,
   PersonalTrainer,
   INITIAL_TRAINER,
-  INITIAL_STUDENTS,
   PhysicalAssessment,
 } from './types';
+import { api, AuthUser, setUnauthorizedHandler } from './utils/apiClient';
 
 type View = 'dashboard' | 'schedule' | 'billing' | 'finance' | 'students' | 'profile';
 
-const STORAGE_KEYS = {
-  students: 'pt_crm_students',
-  attendance: 'pt_crm_attendance',
-  expenses: 'pt_crm_expenses',
-  assessments: 'pt_crm_assessments',
-  trainer: 'pt_crm_trainer',
-};
-
-const readStorage = <T,>(key: string, fallback: T): T => {
-  try {
-    const raw = localStorage.getItem(key);
-    if (raw === null) return fallback;
-    return JSON.parse(raw) as T;
-  } catch (err) {
-    console.warn(`Erro ao ler ${key} do armazenamento local:`, err);
-    return fallback;
-  }
-};
-
-const writeStorage = (key: string, value: unknown) => {
-  try {
-    localStorage.setItem(key, JSON.stringify(value));
-  } catch (err) {
-    console.warn(`Erro ao salvar ${key} no armazenamento local:`, err);
-  }
-};
-
-const loadInitialTrainer = (): PersonalTrainer => {
-  const stored = readStorage<Partial<PersonalTrainer> | null>(STORAGE_KEYS.trainer, null);
-  const localGeminiKey = localStorage.getItem('pt_gemini_api_key') || '';
-  const localAiProvider = (localStorage.getItem('pt_ai_provider') || 'gemini') as PersonalTrainer['aiProvider'];
-  const localAiBaseUrl = localStorage.getItem('pt_ai_base_url') || '';
-  const localAiModel = localStorage.getItem('pt_ai_model') || '';
-  const localLogo = localStorage.getItem('pt_logo_url') || '';
-  const localAiPersonality =
-    localStorage.getItem('pt_ai_personality') || INITIAL_TRAINER.aiPersonality || '';
-  const localAiCompPers =
-    localStorage.getItem('pt_ai_comparative_personality') ||
-    INITIAL_TRAINER.aiComparativePersonality;
-  const localAiPersPers =
-    localStorage.getItem('pt_ai_personal_personality') ||
-    INITIAL_TRAINER.aiPersonalPersonality;
-
-  let localVacationConfig: PersonalTrainer['vacationConfig'] = undefined;
-  try {
-    const rawVac = localStorage.getItem('pt_vacation_config');
-    if (rawVac) localVacationConfig = JSON.parse(rawVac);
-  } catch {
-    // ignore invalid JSON
-  }
-
-  return {
-    ...INITIAL_TRAINER,
-    ...(stored || {}),
-    geminiApiKey: stored?.geminiApiKey ?? localGeminiKey,
-    aiProvider: stored?.aiProvider ?? localAiProvider,
-    aiBaseUrl: stored?.aiBaseUrl ?? localAiBaseUrl,
-    aiModel: stored?.aiModel ?? localAiModel,
-    logo: stored?.logo ?? localLogo,
-    aiPersonality: stored?.aiPersonality ?? localAiPersonality,
-    aiComparativePersonality: stored?.aiComparativePersonality ?? localAiCompPers,
-    aiPersonalPersonality: stored?.aiPersonalPersonality ?? localAiPersPers,
-    vacationConfig: stored?.vacationConfig ?? localVacationConfig,
-  };
-};
-
 const App: React.FC = () => {
+  const [authChecking, setAuthChecking] = useState(true);
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [dataLoading, setDataLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
   const [currentView, setCurrentView] = useState<View>('dashboard');
   const [editStudentFromAgendaId, setEditStudentFromAgendaId] = useState<string | null>(null);
 
-  const [students, setStudents] = useState<Student[]>(() =>
-    readStorage<Student[]>(STORAGE_KEYS.students, INITIAL_STUDENTS)
-  );
-  const [attendance, setAttendance] = useState<AttendanceLog[]>(() =>
-    readStorage<AttendanceLog[]>(STORAGE_KEYS.attendance, [])
-  );
-  const [expenses, setExpenses] = useState<Expense[]>(() =>
-    readStorage<Expense[]>(STORAGE_KEYS.expenses, [])
-  );
-  const [assessments, setAssessments] = useState<PhysicalAssessment[]>(() =>
-    readStorage<PhysicalAssessment[]>(STORAGE_KEYS.assessments, [])
-  );
-  const [trainer, setTrainer] = useState<PersonalTrainer>(loadInitialTrainer);
+  const [students, setStudents] = useState<Student[]>([]);
+  const [attendance, setAttendance] = useState<AttendanceLog[]>([]);
+  const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [assessments, setAssessments] = useState<PhysicalAssessment[]>([]);
+  const [trainer, setTrainer] = useState<PersonalTrainer>(INITIAL_TRAINER);
+
+  const loadBootstrap = useCallback(async () => {
+    setDataLoading(true);
+    setLoadError(null);
+    try {
+      const data = await api.bootstrap();
+      setTrainer({ ...INITIAL_TRAINER, ...data.trainer });
+      setStudents(data.students);
+      setAttendance(data.attendance);
+      setExpenses(data.expenses);
+      setAssessments(data.assessments);
+    } catch (err: any) {
+      setLoadError(err?.message || 'Erro ao carregar dados do servidor.');
+    } finally {
+      setDataLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    writeStorage(STORAGE_KEYS.students, students);
-  }, [students]);
+    setUnauthorizedHandler(() => {
+      setAuthUser(null);
+    });
+    return () => setUnauthorizedHandler(null);
+  }, []);
 
   useEffect(() => {
-    writeStorage(STORAGE_KEYS.attendance, attendance);
-  }, [attendance]);
+    let active = true;
+    (async () => {
+      try {
+        const res = await api.getMe();
+        if (!active) return;
+        if (res.authenticated && res.user) {
+          setAuthUser(res.user);
+          await loadBootstrap();
+        }
+      } catch {
+        // 401 -> not authenticated, stay on login screen
+      } finally {
+        if (active) setAuthChecking(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [loadBootstrap]);
 
-  useEffect(() => {
-    writeStorage(STORAGE_KEYS.expenses, expenses);
-  }, [expenses]);
+  const handleLoginSuccess = async (user: AuthUser) => {
+    setAuthUser(user);
+    await loadBootstrap();
+  };
 
-  useEffect(() => {
-    writeStorage(STORAGE_KEYS.assessments, assessments);
-  }, [assessments]);
-
-  useEffect(() => {
-    writeStorage(STORAGE_KEYS.trainer, trainer);
-  }, [trainer]);
+  const handleLogout = async () => {
+    try {
+      await api.logout();
+    } catch {
+      // ignore network error on logout
+    }
+    setAuthUser(null);
+    setStudents([]);
+    setAttendance([]);
+    setExpenses([]);
+    setAssessments([]);
+    setTrainer(INITIAL_TRAINER);
+    setCurrentView('dashboard');
+  };
 
   const activeStudents = useMemo(
     () => students.filter(s => !s.isPaused),
@@ -161,164 +138,67 @@ const App: React.FC = () => {
     [expenses, isExpenseFromInactiveStudent]
   );
 
-  const updateLocalStudentBalance = (studentId: string, amount: number) => {
-    setStudents(prev =>
-      prev.map(s => (s.id === studentId ? { ...s, balance: s.balance + amount } : s))
-    );
+  const replaceUpdatedStudent = (updatedStudent?: Student) => {
+    if (!updatedStudent) return;
+    setStudents(prev => prev.map(s => (s.id === updatedStudent.id ? updatedStudent : s)));
   };
 
-  // 1. Attendance Actions
+  // 1. Attendance Actions (persisted atomically in SQLite)
   const addAttendance = async (log: AttendanceLog) => {
-    setAttendance(prev => [...prev, log]);
-
-    let balanceChange = 0;
-    if (log.status === 'PST' || log.status === 'RP') {
-      balanceChange = -1;
-    }
-
-    if (balanceChange !== 0) {
-      updateLocalStudentBalance(log.studentId, balanceChange);
-    }
+    const res = await api.createAttendance(log);
+    setAttendance(prev => [...prev, res.log]);
+    replaceUpdatedStudent(res.student);
   };
 
   const updateAttendance = async (log: AttendanceLog) => {
-    const oldLog = attendance.find(a => a.id === log.id);
-    if (!oldLog) return;
-
-    let revertChange = 0;
-    if (oldLog.status === 'PST' || oldLog.status === 'RP') {
-      revertChange = 1;
-    }
-
-    let newChange = 0;
-    if (log.status === 'PST' || log.status === 'RP') {
-      newChange = -1;
-    }
-
-    const netChange = revertChange + newChange;
-
-    setAttendance(prev => prev.map(a => (a.id === log.id ? log : a)));
-    if (netChange !== 0) {
-      updateLocalStudentBalance(log.studentId, netChange);
-    }
+    const res = await api.updateAttendance(log);
+    setAttendance(prev => prev.map(a => (a.id === res.log.id ? res.log : a)));
+    replaceUpdatedStudent(res.student);
   };
 
   const deleteAttendance = async (id: string) => {
-    const log = attendance.find(a => a.id === id);
-    if (!log) return;
-
-    let revertChange = 0;
-    if (log.status === 'PST' || log.status === 'RP') {
-      revertChange = 1;
-    }
-
+    const res = await api.deleteAttendance(id);
     setAttendance(prev => prev.filter(a => a.id !== id));
-    if (revertChange !== 0) {
-      updateLocalStudentBalance(log.studentId, revertChange);
-    }
+    replaceUpdatedStudent(res.student);
   };
 
   // 2. Transaction Actions
   const addTransaction = async (transaction: Expense) => {
-    setExpenses(prev => [transaction, ...prev]);
+    const created = await api.createExpense(transaction);
+    setExpenses(prev => [created, ...prev]);
   };
 
   const updateTransaction = async (id: string, updates: Partial<Expense>) => {
-    const oldTx = expenses.find(e => e.id === id);
-    setExpenses(prev => prev.map(t => (t.id === id ? { ...t, ...updates } : t)));
-
-    if (
-      oldTx &&
-      oldTx.status === 'pending' &&
-      updates.status === 'paid' &&
-      oldTx.studentId &&
-      oldTx.billingDetails
-    ) {
-      const sessionsPaid = oldTx.billingDetails.finalSessionsToPay;
-      if (sessionsPaid > 0) {
-        updateLocalStudentBalance(oldTx.studentId, sessionsPaid);
-      }
-    }
+    const res = await api.updateExpense(id, updates);
+    setExpenses(prev => prev.map(t => (t.id === id ? res.expense : t)));
+    replaceUpdatedStudent(res.student);
   };
 
   const deleteTransaction = async (id: string) => {
+    await api.deleteExpense(id);
     setExpenses(prev => prev.filter(t => t.id !== id));
   };
 
   // 3. Student Actions
   const addStudent = async (student: Student) => {
-    setStudents(prev => [...prev, student]);
+    const created = await api.createStudent(student);
+    setStudents(prev => [...prev, created]);
   };
 
   const updateStudent = async (student: Student) => {
-    setStudents(prev => prev.map(s => (s.id === student.id ? student : s)));
+    const updated = await api.updateStudent(student);
+    setStudents(prev => prev.map(s => (s.id === updated.id ? updated : s)));
   };
 
   const deleteStudent = async (id: string) => {
+    await api.deleteStudent(id);
     setStudents(prev => prev.filter(s => s.id !== id));
   };
 
   // 4. Trainer Actions
   const updateTrainer = async (updatedTrainer: PersonalTrainer) => {
-    setTrainer(updatedTrainer);
-
-    if (updatedTrainer.geminiApiKey) {
-      localStorage.setItem('pt_gemini_api_key', updatedTrainer.geminiApiKey);
-    } else {
-      localStorage.removeItem('pt_gemini_api_key');
-    }
-
-    if (updatedTrainer.aiProvider) {
-      localStorage.setItem('pt_ai_provider', updatedTrainer.aiProvider);
-    } else {
-      localStorage.removeItem('pt_ai_provider');
-    }
-
-    if (updatedTrainer.aiBaseUrl) {
-      localStorage.setItem('pt_ai_base_url', updatedTrainer.aiBaseUrl);
-    } else {
-      localStorage.removeItem('pt_ai_base_url');
-    }
-
-    if (updatedTrainer.aiModel) {
-      localStorage.setItem('pt_ai_model', updatedTrainer.aiModel);
-    } else {
-      localStorage.removeItem('pt_ai_model');
-    }
-
-    if (updatedTrainer.logo) {
-      localStorage.setItem('pt_logo_url', updatedTrainer.logo);
-    } else {
-      localStorage.removeItem('pt_logo_url');
-    }
-
-    if (updatedTrainer.aiPersonality) {
-      localStorage.setItem('pt_ai_personality', updatedTrainer.aiPersonality);
-    } else {
-      localStorage.removeItem('pt_ai_personality');
-    }
-
-    if (updatedTrainer.aiComparativePersonality) {
-      localStorage.setItem(
-        'pt_ai_comparative_personality',
-        updatedTrainer.aiComparativePersonality
-      );
-    } else {
-      localStorage.removeItem('pt_ai_comparative_personality');
-    }
-
-    if (updatedTrainer.aiPersonalPersonality) {
-      localStorage.setItem(
-        'pt_ai_personal_personality',
-        updatedTrainer.aiPersonalPersonality
-      );
-    } else {
-      localStorage.removeItem('pt_ai_personal_personality');
-    }
-
-    if (updatedTrainer.vacationConfig) {
-      localStorage.setItem('pt_vacation_config', JSON.stringify(updatedTrainer.vacationConfig));
-    }
+    const saved = await api.updateTrainer(updatedTrainer);
+    setTrainer({ ...INITIAL_TRAINER, ...saved });
   };
 
   // 5. Assessment Actions
@@ -358,19 +238,79 @@ const App: React.FC = () => {
 
   const addAssessment = async (assessment: PhysicalAssessment) => {
     const guaranteedAssessment = normalizeAssessment(assessment);
-    setAssessments(prev => [guaranteedAssessment, ...prev]);
+    const created = await api.createAssessment(guaranteedAssessment);
+    setAssessments(prev => [created, ...prev]);
   };
 
   const updateAssessment = async (assessment: PhysicalAssessment) => {
     const guaranteedAssessment = normalizeAssessment(assessment);
+    const updated = await api.updateAssessment(guaranteedAssessment);
     setAssessments(prev =>
-      prev.map(a => (a.id === guaranteedAssessment.id ? guaranteedAssessment : a))
+      prev.map(a => (a.id === updated.id ? updated : a))
     );
   };
 
   const deleteAssessment = async (id: string) => {
+    await api.deleteAssessment(id);
     setAssessments(prev => prev.filter(a => a.id !== id));
   };
+
+  // Preserve unused assessment handlers reference cleanly if needed later
+  void addAssessment;
+  void updateAssessment;
+  void deleteAssessment;
+
+  if (authChecking) {
+    return (
+      <div className="min-h-screen bg-slate-900 flex items-center justify-center p-4">
+        <div className="text-center space-y-3">
+          <div className="w-10 h-10 border-4 border-emerald-400 border-t-transparent rounded-full animate-spin mx-auto" />
+          <p className="text-slate-300 text-sm font-medium">Conectando ao servidor...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!authUser) {
+    return <LoginScreen onLoginSuccess={handleLoginSuccess} />;
+  }
+
+  if (dataLoading) {
+    return (
+      <div className="min-h-screen bg-gray-50 flex items-center justify-center p-4">
+        <div className="text-center space-y-3">
+          <div className="w-10 h-10 border-4 border-emerald-600 border-t-transparent rounded-full animate-spin mx-auto" />
+          <p className="text-slate-600 text-sm font-medium">Carregando banco de dados...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <div className="min-h-screen bg-gray-50 flex items-center justify-center p-4">
+        <div className="bg-white rounded-2xl border border-red-100 shadow-sm p-6 max-w-sm w-full text-center space-y-4">
+          <p className="text-red-600 font-semibold text-sm">{loadError}</p>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={loadBootstrap}
+              className="flex-1 py-2.5 bg-emerald-600 text-white rounded-xl font-bold text-sm"
+            >
+              Tentar Novamente
+            </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="py-2.5 px-4 bg-slate-100 text-slate-700 rounded-xl font-bold text-sm"
+            >
+              Sair
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col h-screen bg-gray-50 text-gray-900 font-sans">
@@ -431,7 +371,15 @@ const App: React.FC = () => {
             />
           )}
           {currentView === 'profile' && (
-            <ProfileView trainer={trainer} onUpdateTrainer={updateTrainer} />
+            <ProfileView
+              trainer={trainer}
+              onUpdateTrainer={updateTrainer}
+              authUsername={authUser.username}
+              onUsernameUpdated={(username) =>
+                setAuthUser(prev => (prev ? { ...prev, username } : prev))
+              }
+              onLogout={handleLogout}
+            />
           )}
         </div>
       </main>
